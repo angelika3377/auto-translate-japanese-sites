@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Japonia po polsku • .jp
 // @namespace    local.jp.pl
-// @version      2.0.0
+// @version      2.0.1
 // @description  Automatycznie wysyła japoński tekst stron .jp do Google Translate
 // @include      /^https?:[/][/][a-z0-9.-]+[.]jp(:[0-9]+)?[/]/
 // @grant        GM_registerMenuCommand
@@ -78,13 +78,17 @@
    if(!convert||!n.isConnected||n.parentElement.closest('button,[role=button],label,option'))return;
    const s=original(n).trim();
    let m=s.match(price);
-   if(!m&&s==='円'){
+   const total=bw&&n.parentElement.closest('.p-sum__total__details');
+   if(total&&/^[円¥￥]$/.test(s)){
+     const value=total.querySelector('.u-emp')?.textContent.replace(/JPY|THB|\s/g,'');
+     m=value?.match(/^([0-9,]+)$/);
+   }else if(!m&&s==='円'){
      let prev=n.previousSibling||n.parentElement.previousSibling;
      while(prev&&!prev.textContent.trim())prev=prev.previousSibling;
      m=prev?.textContent.trim().match(/^([0-9,]+)$/);
    }
    const amount=Number((m?.[1]||m?.[2]||'').replaceAll(',',''));
-   if(!amount||amount>1e8||s.length>38){notes.get(n)?.remove();notes.delete(n);return}
+   if((!amount&&!(total&&m))||amount>1e8||s.length>38){notes.get(n)?.remove();notes.delete(n);return}
    if(Date.now()>=retryRate)void loadRate();
    if(!rate)return;
    let a=notes.get(n);
@@ -94,6 +98,7 @@
    }
    const v=' (≈ '+(amount*rate.mid).toLocaleString('pl-PL',{minimumFractionDigits:2,maximumFractionDigits:2})+' zł)';
    if(a.textContent!==v)a.textContent=v;
+   if(total){a.style.fontSize='1em';a.style.fontWeight='600'}
    a.title='Średni kurs NBP z '+rate.date;
  }
  function eligible(n){
