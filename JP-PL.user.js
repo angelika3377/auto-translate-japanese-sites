@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         Japonia po polsku • .jp
 // @namespace    local.jp.pl
-// @version      2.0.1
-// @description  Automatycznie wysyła japoński tekst stron .jp do Google Translate
+// @version      2.1.0
+// @description  Automatycznie wysyła japoński tekst stron .jp i postów na X do Google Translate
+// @match        https://x.com/*
 // @include      /^https?:[/][/][a-z0-9.-]+[.]jp(:[0-9]+)?[/]/
 // @grant        GM_registerMenuCommand
 // @grant        GM_xmlhttpRequest
@@ -16,7 +17,8 @@
 // ==/UserScript==
 (() => {
  'use strict';
- if (!location.hostname.endsWith('.jp')) return;
+ const isX=location.hostname==="x.com";
+ if (!isX&&!location.hostname.endsWith('.jp')) return;
  const dict=new Map(Object.entries({
  'カート':'Koszyk','削除':'Usuń','合計':'Razem','全選択':'Zaznacz wszystko','ログアウト':'Wyloguj się','ログイン':'Zaloguj się','価格':'Cena','商品内容':'Zawartość zamówienia','支払い方法の選択へ':'Przejdź do wyboru metody płatności','購入する':'Kup','注文を確定する':'Potwierdź zamówienie','カートに入れる':'Dodaj do koszyka','購入済み':'Kupiono','読む':'Czytaj','試し読み':'Czytaj fragment','付与コイン':'Przyznawane monety','初回購入時の付与コイン':'Monety za pierwszy zakup','検索':'Szukaj','戻る':'Wróć','次へ':'Dalej','キャンセル':'Anuluj','閉じる':'Zamknij','確認':'Sprawdź','詳細はこちら':'Więcej informacji','税込':'z podatkiem','無料':'Bezpłatnie','お気に入り':'Ulubione','本棚':'Biblioteczka','支払い方法':'Metoda płatności','購入履歴':'Historia zakupów','新規登録':'Załóż konto'
  }));
@@ -250,6 +252,83 @@
      for(const table of [saved,notes])for(const n of table.keys())if(!n.isConnected){if(table===notes)table.get(n).remove();table.delete(n)}
    }).observe(root,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['hidden','aria-hidden']});
    scan(root);
+ }
+ if(isX){
+   backup=false;
+   const selector='article[data-testid="tweet"] [data-testid="tweetText"]';
+   const entries=new Map();
+   let timer;
+   function source(el){
+     if(!el.isConnected||!el.matches(selector)||/^\/(?:i\/chat|messages|compose)(?:\/|$)/.test(location.pathname)||
+        el.closest('[contenteditable=true],[role=textbox],[data-testid="DMDrawer"],[aria-hidden=true]')||
+        el.closest('article')?.querySelector('[data-testid="icon-lock"]'))return '';
+     const copy=el.cloneNode(true);
+     for(const img of copy.querySelectorAll('img'))img.replaceWith(img.alt||'');
+     for(const br of copy.querySelectorAll('br'))br.replaceWith('\n');
+     const s=copy.textContent.replace(/https?:\/\/\S+|@[a-zA-Z0-9_]+/g,'').trim();
+     return jp.test(s)&&!sensitive.test(s)&&(/^ja\b/i.test(el.lang)||(!/^(zh|ko)\b/i.test(el.lang)&&/[ぁ-ゖァ-ヺ]/u.test(s)))?s:'';
+   }
+   function refresh(){
+     timer=null;
+     for(const [el,item] of entries){
+       if(!active||source(el)!==item.key||item.note&&item.note.previousElementSibling!==el){
+         item.note?.remove();entries.delete(el);
+       }
+     }
+     if(!active)return;
+     for(const el of document.querySelectorAll(selector)){
+       if(entries.has(el)||!el.getClientRects().length)continue;
+       const box=el.getBoundingClientRect();
+       if(box.bottom<0||box.top>innerHeight)continue;
+       const key=source(el);
+       if(key)entries.set(el,{key,state:'new'});
+     }
+     if(!busy)translatePosts();
+   }
+   async function translatePosts(){
+     busy=true;
+     try{
+       for(const [el,item] of entries){
+         if(!active||item.state!=='new')continue;
+         const box=el.getBoundingClientRect();
+         if(box.bottom<0||box.top>innerHeight||!el.getClientRects().length||source(el)!==item.key){
+           entries.delete(el);continue;
+         }
+         item.state='pending';
+         const id=epoch;
+         try{
+           const pl=await single(item.key,id);
+           if(!active||epoch!==id||entries.get(el)!==item||source(el)!==item.key)continue;
+           remember(item.key,pl);
+           item.state='done';
+           if(!pl||pl===item.key)continue;
+           const note=document.createElement('div');
+           note.dataset.jppl='x';note.lang='pl';note.dir='ltr';
+           note.style.cssText='margin-top:7px;padding-left:10px;border-left:2px solid #1d9bf0;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.4 system-ui';
+           note.style.color=getComputedStyle(el).color;
+           note.textContent='PL · '+pl;
+           item.note=note;el.after(note);
+         }catch(e){
+           item.state='failed';
+           if(['429','403'].includes(e.message))await pause(15000);
+         }
+         await pause(250);
+       }
+     }finally{busy=false}
+   }
+   function schedule(){if(!timer)timer=setTimeout(refresh,160)}
+   GM_registerMenuCommand('JP/PL • X • Oryginał / polski',()=>{
+     active=!active;epoch++;refresh();
+   });
+   GM_registerMenuCommand('JP/PL • Ponów brakujące tłumaczenia',()=>{
+     for(const item of entries.values())if(item.state==='failed')item.state='new';
+     schedule();
+   });
+   new MutationObserver(schedule).observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['lang','aria-hidden']});
+   addEventListener('scroll',schedule,true);
+   addEventListener('resize',schedule);
+   schedule();
+   return;
  }
  function clearNotes(){for(const el of notes.values())el.remove();notes.clear()}
  GM_registerMenuCommand('JP/PL • Oryginał / polski',()=>{
