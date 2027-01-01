@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         Japonia po polsku • .jp
 // @namespace    local.jp.pl
-// @version      2.1.0
+// @version      2.1.1
 // @description  Automatycznie wysyła japoński tekst stron .jp i postów na X do Google Translate
+// @include      https://x.com/*
 // @match        https://x.com/*
 // @include      /^https?:[/][/][a-z0-9.-]+[.]jp(:[0-9]+)?[/]/
 // @grant        GM_registerMenuCommand
@@ -255,14 +256,26 @@
  }
  if(isX){
    backup=false;
-   const selector='article[data-testid="tweet"] [data-testid="tweetText"]';
+   const selector='[data-testid="tweetText"], article [lang|="ja"]:not([data-testid]):not([data-testid="tweetText"] *)';
    const entries=new Map();
-   let timer;
+   let timer,hideTimer,lastError='';
+   const status=document.createElement('div');
+   status.style.cssText='position:fixed;bottom:16px;left:16px;z-index:2147483647;pointer-events:none;background:#15476c;color:white;border-radius:12px;padding:8px 14px;font:14px system-ui';
+   function show(msg){
+     status.textContent='JP/PL 2.1.1 · '+msg;
+     if(!status.isConnected)document.body.appendChild(status);
+     clearTimeout(hideTimer);hideTimer=setTimeout(()=>status.remove(),4500);
+   }
+   show('Tłumaczenie X włączone');
+   GM_registerMenuCommand('JP/PL • Stan na X',()=>show(!active?'Wyłączone':
+     'Bloki tekstu: '+document.querySelectorAll(selector).length+' · wykryte JP: '+entries.size+
+     ' · przekłady: '+document.querySelectorAll('[data-jppl="x"]').length+(lastError?' · Google: '+lastError:'')));
    function source(el){
-     if(!el.isConnected||!el.matches(selector)||/^\/(?:i\/chat|messages|compose)(?:\/|$)/.test(location.pathname)||
-        el.closest('[contenteditable=true],[role=textbox],[data-testid="DMDrawer"],[aria-hidden=true]')||
+     if(!el.isConnected||!el.matches(selector)||el.querySelector('[data-testid="tweetText"]')||/^\/(?:i\/chat|messages|compose)(?:\/|$)/.test(location.pathname)||
+        el.closest('[data-testid="User-Name"],[data-testid="UserDescription"],[data-testid="tweetTextarea_0"],[contenteditable=true],[role=textbox],[data-testid="DMDrawer"],[aria-hidden=true]')||
         el.closest('article')?.querySelector('[data-testid="icon-lock"]'))return '';
      const copy=el.cloneNode(true);
+     for(const link of copy.querySelectorAll('a'))if(/^(?:https?:|@)|…$/.test(link.textContent.trim()))link.replaceWith(' ');
      for(const img of copy.querySelectorAll('img'))img.replaceWith(img.alt||'');
      for(const br of copy.querySelectorAll('br'))br.replaceWith('\n');
      const s=copy.textContent.replace(/https?:\/\/\S+|@[a-zA-Z0-9_]+/g,'').trim();
@@ -298,6 +311,7 @@
          const id=epoch;
          try{
            const pl=await single(item.key,id);
+           lastError="";
            if(!active||epoch!==id||entries.get(el)!==item||source(el)!==item.key)continue;
            remember(item.key,pl);
            item.state='done';
@@ -309,7 +323,15 @@
            note.textContent='PL · '+pl;
            item.note=note;el.after(note);
          }catch(e){
+           if(!active||id!==epoch)continue;
            item.state='failed';
+           const reason=/^(?:\d{3}|timeout|network|unavailable|abort)$/.test(e.message)?e.message:'błąd połączenia';
+           if(lastError!==reason)show('Google Translate · '+reason);
+           lastError=reason;
+           if(!item.retried){
+             item.retried=true;
+             setTimeout(()=>{if(item.state==='failed'&&entries.get(el)===item){item.state='new';schedule()}},30000);
+           }
            if(['429','403'].includes(e.message))await pause(15000);
          }
          await pause(250);
@@ -318,7 +340,7 @@
    }
    function schedule(){if(!timer)timer=setTimeout(refresh,160)}
    GM_registerMenuCommand('JP/PL • X • Oryginał / polski',()=>{
-     active=!active;epoch++;refresh();
+     active=!active;epoch++;refresh();show(active?"Włączone":"Wyłączone");
    });
    GM_registerMenuCommand('JP/PL • Ponów brakujące tłumaczenia',()=>{
      for(const item of entries.values())if(item.state==='failed')item.state='new';
